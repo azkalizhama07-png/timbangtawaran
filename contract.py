@@ -13,7 +13,8 @@ This contract locks the rules before any bid exists:
 3. The buyer closes bidding (needs >= 2 bids). No bid can arrive late.
 4. Validators independently fetch every proposal page and grade each
    criterion 0 (absent) / 1 (partial) / 2 (fully evidenced). They must
-   agree on the outcome and winner, with a near-identical grade matrix.
+   agree on the outcome, winner and the exact quality/final score
+   of every bid (consensus binds the scores, not just the bucket).
 5. Scoring is deterministic, computed in-contract from the agreed grades:
    quality = sum(weight * grade / 2); price_score = lowest_price / price;
    final = 70% quality + 30% price_score. The LLM never sets a score.
@@ -169,14 +170,25 @@ def _normalize_grades(raw, bid_count: int, criterion_count: int) -> list:
 
 def _validator_agrees(leader: list, own: list, criteria: list,
                       bids: list) -> bool:
-    """Accept the leader only if outcome AND winner match and the grade
-    matrices are near-identical (at most 2 cells may differ)."""
-    if _decide(_score_bids(criteria, bids, leader)) != \
-            _decide(_score_bids(criteria, bids, own)):
+    """Accept the leader only if consensus binds the exact scores.
+
+    The validator recomputes scoring deterministically from its own
+    independently fetched grades and requires, for every bid, the exact
+    same quality, price_score, final score and qualified flag as the
+    leader, plus the same outcome and winner. A different grade matrix
+    that merely lands in the same outcome bucket (e.g. finals 33 vs 66,
+    both PARTIAL-style) is rejected: the finalized scores are exactly
+    the scores every agreeing validator computed."""
+    leader_results = _score_bids(criteria, bids, leader)
+    own_results = _score_bids(criteria, bids, own)
+    if _decide(leader_results) != _decide(own_results):
         return False
-    diffs = sum(1 for lr, orow in zip(leader, own)
-                for a, b in zip(lr, orow) if a != b)
-    return diffs <= 2
+    return all(
+        a["quality"] == b["quality"]
+        and a["price_score"] == b["price_score"]
+        and a["final"] == b["final"]
+        and a["qualified"] == b["qualified"]
+        for a, b in zip(leader_results, own_results))
 
 
 class TimbangTawaran(gl.Contract):
@@ -192,8 +204,7 @@ class TimbangTawaran(gl.Contract):
             raise gl.vm.UserError("tender not found")
         return self.tenders[tender_id]
 
-    @staticmethod
-    def _check_url(url: str) -> str:
+    def _check_url(self, url: str) -> str:
         url = url.strip()
         if (not url.startswith("https://") or len(url) > MAX_URL_CHARS
                 or " " in url or "@" in url.split("/", 3)[2]):
