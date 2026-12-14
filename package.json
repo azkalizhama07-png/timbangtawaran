@@ -1,0 +1,9 @@
+{
+  "name": "timbangtawaran",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "genlayer-js": "2.2.1"
+  }
+}
